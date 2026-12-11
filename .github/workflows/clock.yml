@@ -1,0 +1,58 @@
+name: MyStyle Clock
+
+# 이 저장소의 역할은 "알람 시계" 하나뿐이다.
+# 5분마다 parksunsu0113/MyStyle 의 검사 workflow를 박경은 브랜치로 깨운다.
+# 코드·결과는 이 저장소에 저장하지 않는다. MyStyle main·팀원 브랜치는 건드리지 않는다.
+# 09:00·18:00 KST 전체 검사는 MyStyle 쪽 operations.py가 시각을 보고 스스로 전환한다.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mystyle-clock
+  cancel-in-progress: false
+
+jobs:
+  tick:
+    # 중지 스위치: 저장소 변수 MYSTYLE_CLOCK_ENABLED=false 이면 job이 할당되지 않는다.
+    if: github.repository == 'parksunsu0113/MyStyle-Clock' && vars.MYSTYLE_CLOCK_ENABLED != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Record this tick
+        env:
+          EVENT: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+        run: |
+          {
+            echo '## MyStyle Clock tick'
+            echo "- event: $EVENT"
+            echo "- cron: ${CRON:-manual}"
+            echo "- UTC: $(date -u +%Y-%m-%dT%H:%M:%SZ) / KST: $(TZ=Asia/Seoul date +%Y-%m-%dT%H:%M:%S%z)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Wake the MyStyle inspection on 박경은 only
+        env:
+          # MyStyle 저장소 하나에만 Actions:write 권한을 가진 토큰. 값은 Secret에만 둔다.
+          GH_TOKEN: ${{ secrets.MYSTYLE_DISPATCH_TOKEN }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo '::warning::MYSTYLE_DISPATCH_TOKEN Secret이 없어 MyStyle 검사를 깨우지 않았습니다 (시계 동작만 기록).'
+            echo '- dispatch: skipped (no secret)' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          for delay in 5 15 45; do
+            if gh workflow run control-center.yml --repo parksunsu0113/MyStyle --ref '박경은' -f scan_mode=auto; then
+              echo '- dispatch: requested control-center.yml on 박경은' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::warning::dispatch 실패, ${delay}초 후 재시도"
+            sleep "$delay"
+          done
+          echo '::error::MyStyle 검사 깨우기 3회 실패 (토큰 만료·권한·GitHub 장애 확인 필요)'
+          exit 1
