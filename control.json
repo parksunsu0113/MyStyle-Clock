@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "controller_repository": "parksunsu0113/MyStyle-Clock",
+  "source_repository": "parksunsu0113/MyStyle",
+  "source_branch": "박경은",
+  "enabled": true,
+  "publish_enabled": true,
+  "owner_policy_confirmed": true
+}

@@ -7,7 +7,7 @@ GitHub의 예약 실행(schedule)은 저장소의 기본 브랜치(main)에 있�
 ## 하는 일
 
 1. 5분마다 깨어납니다 (`.github/workflows/clock.yml`, cron `*/5 * * * *`).
-2. MyStyle의 검사 workflow(`control-center.yml`)를 **박경은 브랜치**로 실행 요청합니다.
+2. MyStyle의 검사 workflow(`control-center.yml`)를 **박경은 브랜치**로 실행 요청합니다. `control.json`에서 게시가 켜져 있으면 "검사하고, 결과가 바뀌었으면 박경은 대시보드에 반영" 모드로 요청합니다.
 3. 실제 검사·기록·대시보드는 모두 MyStyle `박경은` 브랜치 쪽에서 일어납니다. 이 저장소에는 코드나 결과를 저장하지 않습니다.
 
 09:00·18:00 KST 전체 검사는 MyStyle 쪽 코드가 시각을 보고 알아서 전환합니다.
@@ -18,6 +18,8 @@ GitHub의 예약 실행(schedule)은 저장소의 기본 브랜치(main)에 있�
 - Secret이 없으면 시계는 울리지만 MyStyle 검사를 깨우지 않고 경고만 남깁니다.
 
 ## 중지
+
+- `control.json`의 `enabled=false` → MyStyle을 깨우지 않음. `publish_enabled=false` → 검사만 하고 대시보드 반영 안 함. MyStyle 쪽 게시 job도 push 직전에 이 파일을 다시 확인합니다.
 
 - 저장소 변수 `MYSTYLE_CLOCK_ENABLED=false` → 다음 시각부터 실행 안 함.
 - 또는 Actions 탭에서 "MyStyle Clock" workflow를 Disable.

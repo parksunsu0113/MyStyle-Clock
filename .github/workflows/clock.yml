@@ -9,7 +9,8 @@ on:
     - cron: '*/5 * * * *'
   workflow_dispatch:
 
-permissions: {}
+permissions:
+  contents: read
 
 concurrency:
   group: mystyle-clock
@@ -38,6 +39,7 @@ jobs:
         env:
           # MyStyle 저장소 하나에만 Actions:write 권한을 가진 토큰. 값은 Secret에만 둔다.
           GH_TOKEN: ${{ secrets.MYSTYLE_DISPATCH_TOKEN }}
+          OWN_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -uo pipefail
@@ -46,9 +48,25 @@ jobs:
             echo '- dispatch: skipped (no secret)' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # 중지 스위치: 이 저장소 main의 control.json (MyStyle 게시 job도 push 직전에 같은 파일을 다시 확인한다)
+          policy=$(GH_TOKEN="$OWN_TOKEN" gh api 'repos/parksunsu0113/MyStyle-Clock/contents/control.json?ref=main' --jq .content | base64 -d) || { echo '::error::control.json 조회 실패'; exit 1; }
+          enabled=$(jq -r '.enabled == true and .source_branch == "박경은" and .source_repository == "parksunsu0113/MyStyle"' <<<"$policy")
+          publish=$(jq -r '.publish_enabled == true and .owner_policy_confirmed == true' <<<"$policy")
+          if [ "$enabled" != true ]; then
+            echo '- dispatch: paused by control.json' >> "$GITHUB_STEP_SUMMARY"
+            echo 'control.json enabled=false → MyStyle을 깨우지 않음'
+            exit 0
+          fi
           for delay in 5 15 45; do
-            if gh workflow run control-center.yml --repo parksunsu0113/MyStyle --ref '박경은' -f scan_mode=auto; then
-              echo '- dispatch: requested control-center.yml on 박경은' >> "$GITHUB_STEP_SUMMARY"
+            if [ "$publish" = true ]; then
+              head=$(gh api 'repos/parksunsu0113/MyStyle/branches/박경은' --jq .commit.sha) || head=''
+              if [ -n "$head" ] && gh workflow run control-center.yml --repo parksunsu0113/MyStyle --ref '박경은' \
+                   -f controller_mode=true -f expected_sha="$head" -f publish_results=true; then
+                echo "- dispatch: inspect + publish to 박경은 (expected head ${head:0:12})" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            elif gh workflow run control-center.yml --repo parksunsu0113/MyStyle --ref '박경은' -f scan_mode=auto; then
+              echo '- dispatch: inspect only (publish off)' >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             echo "::warning::dispatch 실패, ${delay}초 후 재시도"
