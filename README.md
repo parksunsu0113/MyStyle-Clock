@@ -6,7 +6,7 @@ GitHub의 예약 실행(schedule)은 저장소의 기본 브랜치(main)에 있�
 
 ## 하는 일
 
-1. 5분마다 깨어납니다 (`.github/workflows/clock.yml`, cron `*/5 * * * *`).
+1. 5분마다 깨어납니다 (`.github/workflows/clock.yml`). GitHub 예약 실행이 이 저장소에서 거의 동작하지 않아(2026-12-12 조사: 17시간 중 1회) **릴레이 방식**을 씁니다: 매 실행 끝에 자기 자신을 다시 요청하고, 다음 실행은 environment `relay-wait`(Wait timer 5분, main만 허용)에서 5분 기다린 뒤 시작합니다. 기다리는 시간은 과금되지 않습니다. cron `*/5 * * * *` 예약과 수동 실행은 릴레이가 끊겼을 때 다시 시작하는 용도로 남아 있습니다.
 2. MyStyle의 검사 workflow(`control-center.yml`)를 **박경은 브랜치**로 실행 요청합니다. `control.json`에서 게시가 켜져 있으면 "검사하고, 결과가 바뀌었으면 박경은 대시보드에 반영" 모드로 요청합니다.
 3. 실제 검사·기록·대시보드는 모두 MyStyle `박경은` 브랜치 쪽에서 일어납니다. 이 저장소에는 코드나 결과를 저장하지 않습니다.
 
@@ -19,12 +19,17 @@ GitHub의 예약 실행(schedule)은 저장소의 기본 브랜치(main)에 있�
 
 ## 중지
 
+- 릴레이 중지: `control.json`의 `enabled=false` → 다음 tick을 예약하지 않고 MyStyle도 깨우지 않음. 다시 켜려면 `true`로 바꾼 뒤 Actions에서 "MyStyle Clock"을 수동 실행(Run workflow)합니다.
+
 - `control.json`의 `enabled=false` → MyStyle을 깨우지 않음. `publish_enabled=false` → 검사만 하고 대시보드 반영 안 함. MyStyle 쪽 게시 job도 push 직전에 이 파일을 다시 확인합니다.
 
 - 저장소 변수 `MYSTYLE_CLOCK_ENABLED=false` → 다음 시각부터 실행 안 함.
 - 또는 Actions 탭에서 "MyStyle Clock" workflow를 Disable.
 
 ## 비용·한계
+
+- 테스트: `python3 -m unittest discover -s tests` (PyYAML 필요).
+- `relay-wait` environment는 저장소 Settings → Environments에서 소유자가 설정합니다. 공개 저장소에서만 Wait timer를 쓸 수 있으므로 이 저장소는 공개로 유지합니다.
 
 - 공개 저장소의 기본 Ubuntu runner만 사용하므로 실행 비용이 없습니다. artifact·cache를 올리지 않습니다.
 - GitHub 예약 실행은 몇 분씩 늦거나 가끔 빠질 수 있습니다. 빠진 회차는 다음 회차에서 최신 상태로 검사합니다.
