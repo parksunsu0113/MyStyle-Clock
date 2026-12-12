@@ -1,0 +1,24 @@
+name: Schedule Probe
+
+# 원인 조사용 임시 workflow (2026-12-12). 아무것도 깨우지 않고 실행 사실만 남긴다.
+# clock.yml과 비교해 "이 저장소에서 schedule 이벤트가 하나라도 발생하는지"를 확인한다.
+# 정각을 피한 10분 간격. 조사가 끝나면 삭제한다.
+on:
+  schedule:
+    - cron: '3-59/10 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - name: Record probe tick
+        env:
+          EVENT: ${{ github.event_name }}
+          CRON: ${{ github.event.schedule }}
+          ACTOR: ${{ github.actor }}
+          TRIGGERING: ${{ github.triggering_actor }}
+        run: echo "probe event=$EVENT cron=${CRON:-manual} actor=$ACTOR triggering=$TRIGGERING at $(date -u +%FT%TZ)" | tee -a "$GITHUB_STEP_SUMMARY"
