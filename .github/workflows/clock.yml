@@ -113,6 +113,7 @@ jobs:
       - name: Queue the next tick (waits 5 minutes in relay-wait)
         env:
           GH_TOKEN: ${{ github.token }}
+          RELAY: ${{ inputs.relay }}
         shell: bash
         run: |
           set -uo pipefail
@@ -120,6 +121,16 @@ jobs:
           if [ "$(jq -r '.enabled == true' <<<"$policy")" != true ]; then
             echo '- relay: stopped by control.json' >> "$GITHUB_STEP_SUMMARY"
             exit 0
+          fi
+          # 폭주 방지: 릴레이 실행인데 요청 후 4분도 안 돼 여기까지 왔다면 5분 대기가 적용되지 않은 것이다.
+          if [ "$RELAY" = "true" ]; then
+            created=$(gh api "repos/parksunsu0113/MyStyle-Clock/actions/runs/$GITHUB_RUN_ID" --jq .created_at) || created=''
+            elapsed=$(( $(date -u +%s) - $(date -u -d "${created:-now}" +%s) ))
+            echo "- relay: this run waited ${elapsed}s since it was queued" >> "$GITHUB_STEP_SUMMARY"
+            if [ -z "$created" ] || [ "$elapsed" -lt 240 ]; then
+              echo "::error::relay-wait 5분 대기가 적용되지 않았습니다(${elapsed}s). 폭주를 막기 위해 다음 tick을 예약하지 않습니다. Settings → Environments → relay-wait의 Wait timer를 확인하세요."
+              exit 1
+            fi
           fi
           for delay in 5 15 45; do
             if gh workflow run clock.yml --repo parksunsu0113/MyStyle-Clock --ref main -f relay=true; then

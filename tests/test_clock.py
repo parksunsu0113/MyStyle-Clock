@@ -70,6 +70,15 @@ class ClockWorkflowTests(unittest.TestCase):
         self.assertEqual(policy["source_branch"], "박경은")
         self.assertEqual(policy["controller_repository"], "parksunsu0113/MyStyle-Clock")
 
+    def test_relay_refuses_to_requeue_when_wait_timer_did_not_apply(self):
+        _, data = load()
+        job = data["jobs"]["relay"]
+        script = job["steps"][0]["run"]
+        self.assertEqual(job["steps"][0]["env"]["RELAY"], "${{ inputs.relay }}")
+        guard = script.index('-lt 240')
+        self.assertLess(guard, script.index("gh workflow run clock.yml"))
+        self.assertIn("exit 1", script[guard:script.index("gh workflow run clock.yml")])
+
 
 if __name__ == "__main__":
     unittest.main()
