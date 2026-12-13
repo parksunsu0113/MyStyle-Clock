@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 
 CLOCK = "parksunsu0113/MyStyle-Clock"
@@ -21,6 +22,9 @@ BRANCH = "박경은"
 TITLE = "[MyStyle 자동화 알림] 자동 검사에 문제가 있습니다"
 MARKER = "<!-- mystyle-alert-key:"
 STALE_MINUTES = 20
+# 감시 시계(watchdog.yml, 30분 대기 릴레이)와 메인 시계(clock.yml)가 서로를 확인하는 기준
+CLOCK_STALE_MINUTES = 15      # 메인 시계 실행 요청이 15분 넘게 없으면 멈춘 것
+WATCHDOG_STALE_MINUTES = 70   # 감시 시계 실행 요청이 70분 넘게 없으면 멈춘 것
 KST = timezone(timedelta(hours=9))
 
 
@@ -51,6 +55,32 @@ def evaluate(now, own, runs, enabled=True, drill=False, stale_minutes=STALE_MINU
                 minutes = int(age.total_seconds() // 60)
                 problems.append(("source-stale", f"마지막으로 성공한 MyStyle 검사가 {minutes}분 전입니다 (기준 {stale_minutes}분)."))
     return problems
+
+
+def last_created(runs):
+    """가장 최근에 만들어진 실행 시각. 대기 중(waiting) 실행도 살아 있는 것으로 본다."""
+    times = [parse_time(r["created_at"]) for r in runs if r.get("created_at")]
+    return max(times) if times else None
+
+
+def clock_stopped(now, clock_runs, enabled=True, stale_minutes=CLOCK_STALE_MINUTES):
+    """감시 시계용: 메인 시계가 멈췄으면 문제 목록을 돌려준다(이때 메인 시계를 다시 켠다)."""
+    if not enabled:
+        return []
+    last = last_created(clock_runs)
+    if last is None:
+        return [("clock-stopped", "메인 시계 실행 기록이 없습니다. 감시 시계가 메인 시계를 다시 켰습니다.")]
+    age = now - last
+    if age > timedelta(minutes=stale_minutes):
+        minutes = int(age.total_seconds() // 60)
+        return [("clock-stopped", f"메인 시계가 {minutes}분째 울리지 않았습니다 (기준 {stale_minutes}분). 감시 시계가 메인 시계를 다시 켰습니다.")]
+    return []
+
+
+def watchdog_stopped(now, watchdog_runs, stale_minutes=WATCHDOG_STALE_MINUTES):
+    """메인 시계용: 감시 시계가 멈췄으면 True (이때 감시 시계를 다시 켠다). 아직 만들어지기 전(기록 없음)도 True."""
+    last = last_created(watchdog_runs)
+    return last is None or now - last > timedelta(minutes=stale_minutes)
 
 
 def problem_key(problems):
@@ -101,19 +131,13 @@ class GitHub:
             return json.loads(raw) if raw else {}
 
 
-def main():
-    now = datetime.now(timezone.utc)
-    gh = GitHub(os.environ["GH_TOKEN"])
-    own = {"tick": os.environ.get("TICK_RESULT", ""), "relay": os.environ.get("RELAY_RESULT", "")}
-    drill = os.environ.get("DRILL") == "true"
-    enabled = os.environ.get("CLOCK_ENABLED", "true") == "true"
-    branch = urllib.request.quote(BRANCH)
-    runs = gh.call("GET", f"repos/{SOURCE}/actions/runs?branch={branch}&event=workflow_dispatch&per_page=10").get("workflow_runs", [])
-    problems = evaluate(now, own, runs, enabled=enabled, drill=drill)
+def sync_issue(gh, problems, now, allow_close=True):
     issues = [i for i in gh.call("GET", f"repos/{CLOCK}/issues?state=open&per_page=50")
               if i.get("title") == TITLE and "pull_request" not in i]
     issue = issues[0] if issues else None
     action = plan(problems, issue)
+    if action == "close" and not allow_close:
+        action = "none"
     if action == "open":
         created = gh.call("POST", f"repos/{CLOCK}/issues", {"title": TITLE, "body": body_for(problems, now)})
         print(f"alert opened: {created.get('html_url')}")
@@ -129,10 +153,71 @@ def main():
         print(f"alert closed: {issue.get('html_url')}")
     else:
         print("healthy" if not problems else "alert already open, unchanged")
+    return action
+
+
+def workflow_runs(gh, name):
+    try:
+        return gh.call("GET", f"repos/{CLOCK}/actions/workflows/{name}/runs?per_page=5").get("workflow_runs", [])
+    except urllib.error.HTTPError as error:
+        if error.code == 404:   # 아직 workflow 파일이 없음
+            return []
+        raise
+
+
+def dispatch(gh, name):
+    gh.call("POST", f"repos/{CLOCK}/actions/workflows/{name}/dispatches", {"ref": "main"})
+
+
+def summarize(text):
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as handle:
-            handle.write(f"- health: {action}; problems: {', '.join(k for k, _ in problems) or 'none'}\n")
+            handle.write(text + "\n")
+
+
+def main_clock(gh, now):
+    own = {"tick": os.environ.get("TICK_RESULT", ""), "relay": os.environ.get("RELAY_RESULT", "")}
+    drill = os.environ.get("DRILL") == "true"
+    enabled = os.environ.get("CLOCK_ENABLED", "true") == "true"
+    branch = urllib.request.quote(BRANCH)
+    runs = gh.call("GET", f"repos/{SOURCE}/actions/runs?branch={branch}&event=workflow_dispatch&per_page=10").get("workflow_runs", [])
+    problems = evaluate(now, own, runs, enabled=enabled, drill=drill)
+    watchdog = "not-needed"
+    if enabled and not drill and os.environ.get("WATCHDOG_ENABLED", "true") == "true" and watchdog_stopped(now, workflow_runs(gh, "watchdog.yml")):
+        try:
+            dispatch(gh, "watchdog.yml")
+            watchdog = "restarted"
+        except urllib.error.HTTPError as error:
+            watchdog = f"restart-failed-{error.code}"
+            problems.append(("watchdog-down", f"감시 시계를 다시 켜지 못했습니다 (HTTP {error.code})."))
+    action = sync_issue(gh, problems, now)
+    summarize(f"- health: {action}; problems: {', '.join(k for k, _ in problems) or 'none'}; watchdog: {watchdog}")
+
+
+def main_watchdog(gh, now):
+    enabled = os.environ.get("CLOCK_ENABLED", "true") == "true"
+    problems = clock_stopped(now, workflow_runs(gh, "clock.yml"), enabled=enabled)
+    restarted = False
+    if problems:
+        try:
+            dispatch(gh, "clock.yml")
+            restarted = True
+        except urllib.error.HTTPError as error:
+            problems = [("clock-stopped", f"메인 시계가 멈췄고, 다시 켜지 못했습니다 (HTTP {error.code}). 수동으로 Run workflow 해 주세요.")]
+    # 감시 시계는 알림을 열기만 한다. 닫기는 메인 시계 점검이 정상일 때 한다.
+    action = sync_issue(gh, problems, now, allow_close=False)
+    summarize(f"- watchdog: {action}; clock restarted: {restarted}; problems: {', '.join(k for k, _ in problems) or 'none'}")
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    now = datetime.now(timezone.utc)
+    gh = GitHub(os.environ["GH_TOKEN"])
+    if argv[:1] == ["watchdog"]:
+        main_watchdog(gh, now)
+    else:
+        main_clock(gh, now)
     return 0
 
 

@@ -29,7 +29,16 @@ GitHub의 예약 실행(schedule)은 저장소의 기본 브랜치(main)에 있�
 
 알림 훈련: Actions → MyStyle Clock → Run workflow → `drill` 체크 → 실행. MyStyle을 깨우지 않고 가짜 실패로 이슈만 엽니다. 다음 정상 실행(약 5분 뒤)에서 자동으로 닫힙니다.
 
-한계: 시계가 완전히 멈추면(릴레이가 끊기고 GitHub 예약도 안 울리면) 스스로 알릴 수 없습니다. 이때는 MyStyle 대시보드의 검사 기준 시각이 오래된 것으로 알아봐야 합니다.
+## 감시 시계 (서로 감시)
+
+메인 시계가 완전히 멈추면 스스로 알릴 수 없으므로, **감시 시계**(`.github/workflows/watchdog.yml`)가 30분마다 따로 울립니다 (environment `watchdog-wait`, Wait timer 30분, main만 허용).
+
+- 감시 시계: 메인 시계 실행 요청이 **15분** 넘게 없으면 알림 이슈를 열고 메인 시계를 **다시 켭니다**.
+- 메인 시계: 감시 시계 실행 요청이 **70분** 넘게 없으면 감시 시계를 **다시 켭니다**.
+- 둘 다 `control.json` `enabled=false`이면 서로 다시 켜지 않습니다(일부러 멈춘 상태 존중).
+- 감시 시계는 알림을 열기만 하고, 닫기는 메인 시계 점검이 정상일 때 합니다.
+
+한계: GitHub Actions 서비스 전체가 멈추면 두 시계 모두 멈춥니다(https://www.githubstatus.com 에 공지).
 
 ## 중지
 

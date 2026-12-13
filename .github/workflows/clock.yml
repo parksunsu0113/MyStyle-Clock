@@ -158,6 +158,7 @@ jobs:
     permissions:
       contents: read
       issues: write
+      actions: write   # 감시 시계(watchdog.yml)가 멈췄으면 다시 켠다
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6, node24 (MyStyle과 동일 고정)
         with:

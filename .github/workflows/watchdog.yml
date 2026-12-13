@@ -1,0 +1,85 @@
+name: MyStyle Watchdog
+
+# 감시 시계 (2026-12-13). 메인 시계(clock.yml)가 완전히 멈추면 아무도 알리지 못하므로,
+# 30분마다 따로 울리는 감시 시계가 메인 시계를 확인한다.
+# - 메인 시계 실행 요청이 15분 넘게 없으면: 알림 이슈를 열고 메인 시계를 다시 켠다.
+# - 반대로 메인 시계의 health 단계는 감시 시계가 70분 넘게 없으면 감시 시계를 다시 켠다.
+# 감시 시계도 릴레이: 끝날 때 자신을 relay=true로 다시 요청하고, environment `watchdog-wait`(30분)에서 기다린다.
+# MyStyle 저장소에는 아무것도 쓰지 않는다. control.json enabled=false 이면 메인 시계를 다시 켜지 않는다.
+on:
+  schedule:
+    - cron: '41 */3 * * *'
+  workflow_dispatch:
+    inputs:
+      relay:
+        description: '내부용: 이전 감시 실행이 이어서 요청한 실행 (30분 대기 후 시작)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mystyle-watchdog
+  cancel-in-progress: false
+
+jobs:
+  wait:
+    if: github.repository == 'parksunsu0113/MyStyle-Clock' && github.event_name == 'workflow_dispatch' && inputs.relay == true
+    runs-on: ubuntu-latest
+    environment: watchdog-wait
+    timeout-minutes: 1
+    permissions: {}
+    steps:
+      - name: Waited thirty minutes in watchdog-wait
+        run: echo "watchdog wait finished at $(date -u +%FT%TZ)"
+
+  check:
+    needs: wait
+    if: always() && github.repository == 'parksunsu0113/MyStyle-Clock' && (needs.wait.result == 'success' || needs.wait.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6, node24 (MyStyle과 동일 고정)
+        with:
+          persist-credentials: false
+      - name: Check that the main clock is alive (restart and alert if not)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          enabled=$(jq -r '.enabled == true' control.json)
+          CLOCK_ENABLED="$enabled" python3 scripts/health.py watchdog
+      - name: Queue the next watchdog check (waits 30 minutes in watchdog-wait)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELAY: ${{ inputs.relay }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          # 폭주 방지: 릴레이 실행인데 요청 후 25분도 안 돼 여기까지 왔다면 30분 대기가 적용되지 않은 것이다.
+          if [ "$RELAY" = "true" ]; then
+            created=$(gh api "repos/parksunsu0113/MyStyle-Clock/actions/runs/$GITHUB_RUN_ID" --jq .created_at) || created=''
+            elapsed=$(( $(date -u +%s) - $(date -u -d "${created:-now}" +%s) ))
+            echo "- watchdog relay: this run waited ${elapsed}s since it was queued" >> "$GITHUB_STEP_SUMMARY"
+            if [ -z "$created" ] || [ "$elapsed" -lt 1500 ]; then
+              echo "::error::watchdog-wait 30분 대기가 적용되지 않았습니다(${elapsed}s). 다음 감시를 예약하지 않습니다. Settings → Environments → watchdog-wait의 Wait timer를 확인하세요."
+              exit 1
+            fi
+          fi
+          for delay in 5 15 45; do
+            if gh workflow run watchdog.yml --repo parksunsu0113/MyStyle-Clock --ref main -f relay=true; then
+              echo '- watchdog relay: next check queued (starts after 30-minute wait)' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::warning::다음 감시 요청 실패, ${delay}초 후 재시도"
+            sleep "$delay"
+          done
+          echo '::error::다음 감시 요청 3회 실패 — 메인 시계가 70분 안에 감시 시계를 다시 켭니다.'
+          exit 1
