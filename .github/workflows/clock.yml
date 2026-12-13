@@ -28,7 +28,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: mystyle-clock
+  # 훈련(drill)은 별도 대기열: 릴레이의 다음 차례가 대기 중인 훈련 실행을 밀어내지 않게 한다.
+  group: ${{ inputs.drill && 'mystyle-clock-drill' || 'mystyle-clock' }}
   cancel-in-progress: false
 
 jobs:

@@ -34,7 +34,8 @@ class ClockWorkflowTests(unittest.TestCase):
 
     def test_single_relay_chain_via_concurrency(self):
         _, data = load()
-        self.assertEqual(data["concurrency"], {"group": "mystyle-clock", "cancel-in-progress": False})
+        self.assertEqual(data["concurrency"]["group"], "${{ inputs.drill && 'mystyle-clock-drill' || 'mystyle-clock' }}")
+        self.assertFalse(data["concurrency"]["cancel-in-progress"])
 
     def test_relay_runs_wait_in_relay_wait_environment(self):
         _, data = load()
