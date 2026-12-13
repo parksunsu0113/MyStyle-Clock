@@ -19,6 +19,10 @@ on:
         description: '내부용: 이전 tick이 이어서 요청한 실행 (5분 대기 후 시작)'
         type: boolean
         default: false
+      drill:
+        description: '알림 훈련: MyStyle을 깨우지 않고 가짜 실패로 알림 이슈만 연다 (다음 정상 tick에서 자동으로 닫힘)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -43,7 +47,7 @@ jobs:
     needs: wait
     # 중지 스위치: 저장소 변수 MYSTYLE_CLOCK_ENABLED=false 이면 job이 할당되지 않는다.
     # 릴레이 실행은 대기(wait)가 성공했을 때만, schedule·수동 실행은 바로 진행한다.
-    if: always() && github.repository == 'parksunsu0113/MyStyle-Clock' && vars.MYSTYLE_CLOCK_ENABLED != 'false' && (needs.wait.result == 'success' || needs.wait.result == 'skipped')
+    if: always() && github.repository == 'parksunsu0113/MyStyle-Clock' && vars.MYSTYLE_CLOCK_ENABLED != 'false' && inputs.drill != true && (needs.wait.result == 'success' || needs.wait.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
@@ -103,7 +107,7 @@ jobs:
   relay:
     # MyStyle 깨우기 결과와 관계없이 다음 tick을 예약해 릴레이가 끊기지 않게 한다(실패는 tick에 표시됨).
     needs: [wait, tick]
-    if: always() && github.repository == 'parksunsu0113/MyStyle-Clock' && vars.MYSTYLE_CLOCK_ENABLED != 'false' && needs.wait.result != 'failure' && needs.wait.result != 'cancelled' && needs.tick.result != 'cancelled'
+    if: always() && github.repository == 'parksunsu0113/MyStyle-Clock' && vars.MYSTYLE_CLOCK_ENABLED != 'false' && inputs.drill != true && needs.wait.result != 'failure' && needs.wait.result != 'cancelled' && needs.tick.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     permissions:
@@ -142,3 +146,29 @@ jobs:
           done
           echo '::error::다음 tick 요청 3회 실패 — 릴레이가 끊겼습니다. schedule 또는 수동 실행으로 다시 시작됩니다.'
           exit 1
+
+  health:
+    # 2026-12-13 알림판: 시계는 로봇 계정으로 돌아 실패해도 사람에게 GitHub 알림이 가지 않는다.
+    # 매 실행 끝에 상태를 점검해 문제가 있으면 이 저장소에 이슈를 열고(주인에게 알림), 복구되면 자동으로 닫는다.
+    needs: [wait, tick, relay]
+    if: always() && github.repository == 'parksunsu0113/MyStyle-Clock' && needs.wait.result != 'cancelled' && needs.tick.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6, node24 (MyStyle과 동일 고정)
+        with:
+          persist-credentials: false
+      - name: Check automation health and update the alert issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TICK_RESULT: ${{ needs.tick.result }}
+          RELAY_RESULT: ${{ needs.relay.result }}
+          DRILL: ${{ inputs.drill }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          enabled=$(jq -r '.enabled == true' control.json)
+          CLOCK_ENABLED="$enabled" python3 scripts/health.py

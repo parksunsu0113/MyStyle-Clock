@@ -17,6 +17,20 @@ GitHub의 예약 실행(schedule)은 저장소의 기본 브랜치(main)에 있�
 - Secret `MYSTYLE_DISPATCH_TOKEN`: MyStyle 저장소 **하나만** 선택한 fine-grained 토큰, 권한은 Actions: Read and write (Metadata: Read는 자동 포함). 값은 Secret 화면에만 입력하고 채팅·파일·로그에 남기지 않습니다.
 - Secret이 없으면 시계는 울리지만 MyStyle 검사를 깨우지 않고 경고만 남깁니다.
 
+## 문제 알림 (이슈 알림판)
+
+시계는 GitHub 로봇 계정으로 돌기 때문에 실패해도 GitHub 기본 알림이 사람에게 가지 않습니다. 그래서 매 실행 마지막 `health` 단계(`scripts/health.py`)가 다음을 점검합니다.
+
+- 시계 자신의 단계(tick·relay) 실패
+- 가장 최근 MyStyle 검사(박경은) 실패
+- 마지막으로 성공한 MyStyle 검사가 20분 넘게 지남 (`control.json` enabled=false로 멈춰 둔 동안은 제외)
+
+문제가 있으면 이 저장소에 **`[MyStyle 자동화 알림]` 이슈**를 하나 엽니다(저장소 주인에게 GitHub 알림 → 설정에 따라 메일·앱). 같은 문제는 다시 알리지 않고, 문제 종류가 바뀌면 댓글을 남기며, 정상으로 돌아오면 "복구됨" 댓글과 함께 자동으로 닫습니다. MyStyle 저장소에는 아무것도 쓰지 않습니다.
+
+알림 훈련: Actions → MyStyle Clock → Run workflow → `drill` 체크 → 실행. MyStyle을 깨우지 않고 가짜 실패로 이슈만 엽니다. 다음 정상 실행(약 5분 뒤)에서 자동으로 닫힙니다.
+
+한계: 시계가 완전히 멈추면(릴레이가 끊기고 GitHub 예약도 안 울리면) 스스로 알릴 수 없습니다. 이때는 MyStyle 대시보드의 검사 기준 시각이 오래된 것으로 알아봐야 합니다.
+
 ## 중지
 
 - 릴레이 중지: `control.json`의 `enabled=false` → 다음 tick을 예약하지 않고 MyStyle도 깨우지 않음. 다시 켜려면 `true`로 바꾼 뒤 Actions에서 "MyStyle Clock"을 수동 실행(Run workflow)합니다.
